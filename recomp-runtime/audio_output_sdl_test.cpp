@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio_output.h"
+#include "sdl_app_metadata.h"
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 extern "C" void recomp_audio_output_test_reset(void);
@@ -24,6 +26,9 @@ int main()
     // Test with valid gain first so real SDL audio initialization is exercised
     setenv("RECOMP_AUDIO_GAIN", "0.5", 1);
     recomp_audio_output_initialize();
+    // PipeWire saves mute by application name, so the stream must carry the game's own.
+    const char *name = SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING);
+    CHECK(name != nullptr && std::strcmp(name, RECOMP_SDL_APP_NAME) == 0);
 
     // Test submitting audio
     std::vector<int16_t> pcm_stereo_16(480 * 2, 0);

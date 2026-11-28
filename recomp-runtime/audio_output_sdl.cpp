@@ -6,6 +6,7 @@
 #include "audio_output.h"
 
 #include <SDL3/SDL.h>
+#include "sdl_app_metadata.h"
 
 #include <cmath>
 #include <cstdio>
@@ -124,6 +125,7 @@ extern "C" void recomp_audio_output_initialize(void)
         std::fprintf(stderr, "[audio-output] muted RECOMP_AUDIO_GAIN=0\n");
         return;
     }
+    recomp_sdl_set_app_metadata();
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "[audio-output] SDL audio init failed: %s\n", SDL_GetError());
         return;

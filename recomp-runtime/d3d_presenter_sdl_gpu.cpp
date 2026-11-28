@@ -8,6 +8,7 @@
 #include "d3d_vertex_program.h"
 
 #include <SDL3/SDL.h>
+#include "sdl_app_metadata.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -2302,6 +2303,7 @@ RecompD3dPresenterError recomp_d3d_presenter_create(
         return RECOMP_D3D_PRESENTER_ALREADY_INITIALIZED;
     }
 
+    recomp_sdl_set_app_metadata();
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[presenter] SDL init video failed: %s\n", SDL_GetError());
         return RECOMP_D3D_PRESENTER_HOST_FAILURE;
