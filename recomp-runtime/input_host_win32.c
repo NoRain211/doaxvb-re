@@ -6,6 +6,7 @@
 #include <windows.h>
 #endif
 #include <SDL3/SDL.h>
+#include "sdl_app_metadata.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -84,6 +85,7 @@ static void update_pads(void)
         initialized = true;
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        recomp_sdl_set_app_metadata();
         if (!SDL_Init(SDL_INIT_GAMEPAD)) {
             fprintf(stderr, "recomp input: SDL gamepad init failed: %s\n", SDL_GetError());
         }
