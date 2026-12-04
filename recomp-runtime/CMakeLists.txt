@@ -840,6 +840,8 @@ if(RECOMP_PROGRAM_DIR)
         input_adapter.c
         input_host_win32.c
         input_pulse_source.c
+        settings_file.cpp
+        keyboard_settings.cpp
         symbolic_link_model.c
         kernel_ordinals.c
         kernel_dispatch.c
@@ -1029,13 +1031,24 @@ if(WIN32)
     endif()
     add_executable(recomp_audio_output_xaudio2_test audio_output_xaudio2_test.cpp)
     add_executable(recomp_input_host_test input_host_win32.c input_host_win32_test.c)
+    target_compile_definitions(recomp_input_host_test PRIVATE RECOMP_INPUT_TEST_FOCUSED)
     target_link_libraries(recomp_input_host_test PRIVATE user32)
     recomp_use_sdl3(recomp_input_host_test)
+    add_executable(recomp_keyboard_settings_test
+        keyboard_settings.cpp settings_file.cpp input_host_win32.c keyboard_settings_test.cpp)
+    target_compile_definitions(recomp_keyboard_settings_test PRIVATE RECOMP_INPUT_TEST_FOCUSED)
+    target_link_libraries(recomp_keyboard_settings_test PRIVATE user32)
+    recomp_use_sdl3(recomp_keyboard_settings_test)
 else()
     add_executable(recomp_audio_output_sdl_test audio_output_sdl.cpp audio_output_sdl_test.cpp)
     recomp_use_sdl3(recomp_audio_output_sdl_test)
     add_executable(recomp_input_host_test input_host_win32.c input_host_win32_test.c)
+    target_compile_definitions(recomp_input_host_test PRIVATE RECOMP_INPUT_TEST_FOCUSED)
     recomp_use_sdl3(recomp_input_host_test)
+    add_executable(recomp_keyboard_settings_test
+        keyboard_settings.cpp settings_file.cpp input_host_win32.c keyboard_settings_test.cpp)
+    target_compile_definitions(recomp_keyboard_settings_test PRIVATE RECOMP_INPUT_TEST_FOCUSED)
+    recomp_use_sdl3(recomp_keyboard_settings_test)
     add_executable(recomp_win32_compat_test win32_compat.c win32_compat_test.c)
     add_test(NAME recomp-runtime-win32-compat COMMAND recomp_win32_compat_test)
 endif()
@@ -1215,6 +1228,9 @@ elseif(TARGET recomp_audio_output_sdl_test)
 endif()
 if(TARGET recomp_input_host_test)
     add_test(NAME recomp-runtime-input-host-sdl COMMAND recomp_input_host_test)
+endif()
+if(TARGET recomp_keyboard_settings_test)
+    add_test(NAME recomp-runtime-keyboard-settings COMMAND recomp_keyboard_settings_test)
 endif()
 if(TARGET recomp_d3d_presenter_thread_test)
     add_test(NAME recomp-runtime-d3d-presenter COMMAND recomp_d3d_presenter_thread_test)

@@ -102,6 +102,8 @@ class ExtractionTests(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs["env"]["RECOMP_AUDIO_GAIN"], "1")
                 self.assertEqual(run.call_args.kwargs["env"]["RECOMP_USER_MUSIC"],
                                  str(root / "private" / "UserMusic"))
+                self.assertEqual(run.call_args.kwargs["env"]["RECOMP_KEYBOARD_SETTINGS"],
+                                 str(root / "private" / "keyboard.json"))
                 log = next((root / "private").glob("run-*.log")).read_text()
                 self.assertIn(data["runner_sha256"], log)
                 self.assertIn(str(receipt), log)
@@ -173,6 +175,34 @@ class ExtractionTests(unittest.TestCase):
                                     ({"free_camera": True}, "1"), ({"free_camera": "yes"}, None)):
                 (root / "private/launcher.json").write_text(json.dumps(saved))
                 self.assertEqual(saved_launcher_settings(root).get("RECOMP_FREE_CAMERA"), expected)
+
+    def test_saved_keyboard_port_and_cli_override(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "private").mkdir()
+            for saved, expected in (({}, "0"), ({"keyboardPort": 0}, "0"), ({"keyboardPort": 2}, "2"),
+                                    ({"keyboardPort": 3}, "3"), ({"keyboardPort": 4}, "0"),
+                                    ({"keyboardPort": -1}, "0"), ({"keyboardPort": True}, "0"),
+                                    ({"keyboardPort": "1"}, "0")):
+                (root / "private/launcher.json").write_text(json.dumps(saved))
+                self.assertEqual(saved_launcher_settings(root).get("RECOMP_KEYBOARD_PORT"), expected)
+            (root / "recomp_program_runner.exe").touch()
+            imported = root / "private/imported-disc"
+            disc = imported / "disc"
+            disc.mkdir(parents=True)
+            (imported / "receipt.json").write_text(json.dumps({"status": "extracted"}))
+            (disc / "synthetic.xbe").touch()
+            with patch("run_game.subprocess.run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(launch(root, keyboard_port=2), 0)
+                self.assertEqual(run.call_args.args[0],
+                                 [str(root / "recomp_program_runner.exe"), "--xbe",
+                                  str(disc / "synthetic.xbe"), "--vsync", "--keyboard-port", "2"])
+                self.assertEqual(run.call_args.kwargs["env"]["RECOMP_KEYBOARD_PORT"], "2")
+                self.assertEqual(run.call_args.kwargs["env"]["RECOMP_KEYBOARD_SETTINGS"],
+                                 str(root / "private" / "keyboard.json"))
+            with self.assertRaisesRegex(ValueError, "Keyboard port must be 0..3"):
+                launch(root, keyboard_port=4)
 
     def test_launch_prerequisites_and_command(self):
         with tempfile.TemporaryDirectory() as folder:

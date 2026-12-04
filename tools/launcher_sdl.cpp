@@ -53,6 +53,26 @@ const int kVolumes[] = {100, 75, 50, 25, 0};
 // What the game does when its title screen is left idle; see docs/title-idle.md.
 const char *const kIdleValues[] = {"default", "no-cutscene", "cpu-exhibition"};
 const char *const kIdleNames[] = {"Default", "No cutscene", "CPU Exhibition"};
+const char *const kKeyboardPortNames[] = {"P1", "P2", "P3", "P4"};
+
+struct KeySpec { const char *jsonKey; const char *label; const char *defaultKey; };
+const KeySpec kKeySpecs[] = {
+    {"up", "Up", "Up"},
+    {"down", "Down", "Down"},
+    {"left", "Left", "Left"},
+    {"right", "Right", "Right"},
+    {"start", "Start", "Enter"},
+    {"back", "Back", "Backspace"},
+    {"a", "A", "Z"},
+    {"b", "B", "X"},
+    {"x", "X", "A"},
+    {"y", "Y", "S"},
+    {"white", "White", "Q"},
+    {"black", "Black", "W"},
+    {"ltrig", "LTrig", "E"},
+    {"rtrig", "RTrig", "R"},
+};
+constexpr int kKeyCount = static_cast<int>(std::size(kKeySpecs));
 
 enum Section { MAIN, BUILD, GRAPHICS, AUDIO, GAME, HELP, SECTION_COUNT };
 const char *const kSections[] = {"Main Menu", "Build", "Graphics", "Audio", "Game", "Help"};
@@ -224,6 +244,60 @@ std::string tail(const std::string &text, size_t chars)
     return text.size() <= chars ? text : "..." + text.substr(text.size() - (chars - 3));
 }
 
+std::string canonicalKeyName(const std::string &name)
+{
+    if (name.empty()) return "";
+    if (name.size() == 1) {
+        const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return std::string(1, c);
+        return "";
+    }
+    static const char *const kNamed[] = {
+        "Backspace", "Tab", "Enter", "Shift", "Ctrl", "Esc", "Space",
+        "Left", "Up", "Right", "Down",
+        "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F12"
+    };
+    const std::string low = lower(name);
+    for (const char *each : kNamed)
+        if (lower(each) == low) return each;
+    return "";
+}
+
+std::string keyNameFromScancode(SDL_Scancode sc)
+{
+    if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z)
+        return std::string(1, static_cast<char>('A' + (sc - SDL_SCANCODE_A)));
+    if (sc == SDL_SCANCODE_0) return "0";
+    if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9)
+        return std::string(1, static_cast<char>('1' + (sc - SDL_SCANCODE_1)));
+    switch (sc) {
+    case SDL_SCANCODE_BACKSPACE: return "Backspace";
+    case SDL_SCANCODE_TAB: return "Tab";
+    case SDL_SCANCODE_RETURN: return "Enter";
+    case SDL_SCANCODE_LSHIFT:
+    case SDL_SCANCODE_RSHIFT: return "Shift";
+    case SDL_SCANCODE_LCTRL:
+    case SDL_SCANCODE_RCTRL: return "Ctrl";
+    case SDL_SCANCODE_ESCAPE: return "Esc";
+    case SDL_SCANCODE_SPACE: return "Space";
+    case SDL_SCANCODE_LEFT: return "Left";
+    case SDL_SCANCODE_UP: return "Up";
+    case SDL_SCANCODE_RIGHT: return "Right";
+    case SDL_SCANCODE_DOWN: return "Down";
+    case SDL_SCANCODE_F1: return "F1";
+    case SDL_SCANCODE_F2: return "F2";
+    case SDL_SCANCODE_F3: return "F3";
+    case SDL_SCANCODE_F4: return "F4";
+    case SDL_SCANCODE_F5: return "F5";
+    case SDL_SCANCODE_F6: return "F6";
+    case SDL_SCANCODE_F7: return "F7";
+    case SDL_SCANCODE_F8: return "F8";
+    case SDL_SCANCODE_F9: return "F9";
+    case SDL_SCANCODE_F12: return "F12";
+    default: return "";
+    }
+}
+
 // --- Finding the player's ISO ----------------------------------------------
 // Where players keep disc images: home folders, EmuDeck's Xbox folder, and
 // removable drives such as the Deck's SD card. Shallow, so it stays quick.
@@ -304,7 +378,9 @@ SDL_Texture *loadArt(SDL_Renderer *renderer, const fs::path &path)
 }
 
 // --- Pages and their controls ----------------------------------------------
-enum Id { RESOLUTION, MSAA, FOG, VOLUME, SHUFFLE, UNLOCK, DEMO_CUT, FREE_CAMERA, IDLE, ISO, BROWSE, START_BUILD, PLAY, UPDATE, MUSIC };
+enum Id : int { RESOLUTION, MSAA, FOG, VOLUME, SHUFFLE, UNLOCK, DEMO_CUT, FREE_CAMERA, IDLE, KEYBOARD_PORT,
+    ISO, BROWSE, START_BUILD, PLAY, UPDATE, MUSIC, KEY_BINDINGS, KEY_DEFAULTS, KEY_SAVE, KEY_CANCEL,
+    KEY_SLOT_0 };
 enum class Kind { Choice, Toggle, Button };
 
 struct Control {
@@ -326,9 +402,12 @@ struct Launcher {
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
     Json json;
-    int choice[IDLE + 1] = {};
+    int choice[KEYBOARD_PORT + 1] = {};
     int section = MAIN;
     int focus = 0;  // index into controls(section)
+    bool editingKeys = false;
+    int listeningKey = -1;
+    std::string keyBound[kKeyCount];
     SDL_Texture *backdrop = nullptr, *logo = nullptr, *buttonA = nullptr, *buttonB = nullptr;
     bool customBackdrop = false;
 
@@ -386,6 +465,57 @@ struct Launcher {
         const std::string idle = json.text("title_idle");
         for (int i = 0; i < static_cast<int>(std::size(kIdleValues)); ++i)
             if (idle == kIdleValues[i]) choice[IDLE] = i;
+        const int kbPort = json.number("keyboardPort", 0);
+        choice[KEYBOARD_PORT] = (kbPort >= 0 && kbPort < 4) ? kbPort : 0;
+        loadKeyBindings();
+    }
+
+    void loadKeyBindings()
+    {
+        bool given[kKeyCount] = {};
+        for (int i = 0; i < kKeyCount; ++i) keyBound[i] = kKeySpecs[i].defaultKey;
+        Json kb;
+        kb.parse(readFile(path("private/keyboard.json")));
+        for (int i = 0; i < kKeyCount; ++i) {
+            const std::string *raw = kb.raw(kKeySpecs[i].jsonKey);
+            if (raw == nullptr || raw->size() < 2 || (*raw)[0] != '"') continue;
+            const std::string val = Json::unquote(*raw);
+            if (val.empty()) {
+                keyBound[i].clear();
+                given[i] = true;
+            } else {
+                const std::string canon = canonicalKeyName(val);
+                if (!canon.empty()) {
+                    keyBound[i] = canon;
+                    given[i] = true;
+                }
+            }
+        }
+        for (int i = 0; i < kKeyCount; ++i)
+            for (int j = 0; j < kKeyCount; ++j)
+                if (!given[i] && given[j] && !keyBound[i].empty() && lower(keyBound[i]) == lower(keyBound[j]))
+                    keyBound[i].clear();
+    }
+
+    bool saveKeyBindings() const
+    {
+        std::error_code error;
+        fs::create_directories(path("private"), error);
+        std::ofstream file(path("private/keyboard.json"), std::ios::binary | std::ios::trunc);
+        file << "{\n";
+        for (int i = 0; i < kKeyCount; ++i)
+            file << "  \"" << kKeySpecs[i].jsonKey << "\": \"" << keyBound[i] << "\""
+                 << (i + 1 < kKeyCount ? ",\n" : "\n");
+        file << "}\n";
+        return static_cast<bool>(file);
+    }
+
+    void bindKey(int index, const std::string &name)
+    {
+        if (index < 0 || index >= kKeyCount || name.empty()) return;
+        for (int i = 0; i < kKeyCount; ++i)
+            if (i != index && lower(keyBound[i]) == lower(name)) keyBound[i] = keyBound[index];
+        keyBound[index] = name;
     }
 
     bool save()
@@ -400,6 +530,7 @@ struct Launcher {
         json.set("demo_cut_hold", flag(choice[DEMO_CUT]));
         json.set("free_camera", flag(choice[FREE_CAMERA]));
         json.set("title_idle", Json::quote(kIdleValues[choice[IDLE]]));
+        json.set("keyboardPort", std::to_string(choice[KEYBOARD_PORT] & 3));
         if (!isos.empty()) json.set("iso", Json::quote(isos[isoIndex]));
         std::error_code error;
         fs::create_directories(path("private"), error);
@@ -476,10 +607,25 @@ struct Launcher {
             add(MUSIC, Kind::Button, "Open music folder", {kContentX, kFirstRow + 2 * kRowGap, 150, 22});
             break;
         case GAME:
+            if (editingKeys) {
+                for (int i = 0; i < kKeyCount; ++i) {
+                    const int col = i / 7, r = i % 7;
+                    const std::string val = i == listeningKey ? "..." : (keyBound[i].empty() ? "-" : keyBound[i]);
+                    list.push_back({static_cast<Id>(KEY_SLOT_0 + i), Kind::Button,
+                        std::string(kKeySpecs[i].label) + ": " + val,
+                        {kContentX + col * 174.0f, kFirstRow + r * 24.0f, 166.0f, 20.0f}, true});
+                }
+                add(KEY_DEFAULTS, Kind::Button, "Defaults", {kContentX, 316, 96, 26});
+                add(KEY_SAVE, Kind::Button, "Save", {kContentX + 122, 316, 104, 26});
+                add(KEY_CANCEL, Kind::Button, "Cancel", {kContentX + 236, 316, 104, 26});
+                return list;
+            }
             add(UNLOCK, Kind::Toggle, "Unlock swimsuits", row(0));
             add(DEMO_CUT, Kind::Toggle, "Shorter demo cuts", row(1));
             add(FREE_CAMERA, Kind::Toggle, "Free camera (F1)", row(2));
             add(IDLE, Kind::Choice, "Title screen idle", row(3));
+            add(KEYBOARD_PORT, Kind::Choice, "Keyboard player", row(4));
+            add(KEY_BINDINGS, Kind::Button, "Key bindings...", {kContentX, kFirstRow + 5 * kRowGap, 150, 22});
             break;
         default:
             break;
@@ -501,6 +647,7 @@ struct Launcher {
         case MSAA: return kSamples[choice[id]] == 1 ? "Off" : std::to_string(kSamples[choice[id]]) + "x";
         case VOLUME: return kVolumes[choice[id]] == 0 ? "Mute" : std::to_string(kVolumes[choice[id]]) + "%";
         case IDLE: return kIdleNames[choice[id]];
+        case KEYBOARD_PORT: return kKeyboardPortNames[choice[id] & 3];
         case ISO: return isos.empty() ? "None found" : tail(fs::path(isos[isoIndex]).filename().string(), 30);
         default: return choice[id] ? "On" : "Off";
         }
@@ -509,10 +656,10 @@ struct Launcher {
     void change(Id id, int step)
     {
         const int counts[] = {static_cast<int>(std::size(kHeights)), static_cast<int>(std::size(kSamples)), 2,
-            static_cast<int>(std::size(kVolumes)), 2, 2, 2, 2, static_cast<int>(std::size(kIdleValues))};
+            static_cast<int>(std::size(kVolumes)), 2, 2, 2, 2, static_cast<int>(std::size(kIdleValues)), 4};
         if (id == ISO) {
             if (!isos.empty()) isoIndex = (isoIndex + static_cast<int>(isos.size()) + step) % static_cast<int>(isos.size());
-        } else if (id <= IDLE) {
+        } else if (id <= KEYBOARD_PORT) {
             choice[id] = (choice[id] + counts[id] + step) % counts[id];
         }
     }
@@ -521,6 +668,8 @@ struct Launcher {
     {
         section = (index + SECTION_COUNT) % SECTION_COUNT;
         focus = 0;
+        editingKeys = false;
+        listeningKey = -1;
         if (section == BUILD) searchIsos();
     }
 
@@ -528,6 +677,11 @@ struct Launcher {
     int activate(const Control &control, int step = 1)
     {
         if (!control.enabled) return -1;
+        if (control.id >= KEY_SLOT_0 && control.id < KEY_SLOT_0 + kKeyCount) {
+            const int idx = static_cast<int>(control.id) - static_cast<int>(KEY_SLOT_0);
+            listeningKey = listeningKey == idx ? -1 : idx;
+            return -1;
+        }
         switch (control.id) {
         case PLAY:
             if (building()) { select(BUILD); return -1; }
@@ -538,6 +692,27 @@ struct Launcher {
         case START_BUILD: startBuild(); return -1;
         case UPDATE: SDL_OpenURL(releaseUrl.c_str()); return -1;
         case MUSIC: openMusicFolder(); return -1;
+        case KEY_BINDINGS:
+            loadKeyBindings();
+            editingKeys = true;
+            listeningKey = -1;
+            focus = 0;
+            return -1;
+        case KEY_DEFAULTS:
+            listeningKey = -1;
+            for (int i = 0; i < kKeyCount; ++i) keyBound[i] = kKeySpecs[i].defaultKey;
+            return -1;
+        case KEY_SAVE:
+            saveKeyBindings();
+            editingKeys = false;
+            listeningKey = -1;
+            focus = 0;
+            return -1;
+        case KEY_CANCEL:
+            editingKeys = false;
+            listeningKey = -1;
+            focus = 0;
+            return -1;
         default: change(control.id, step); return -1;
         }
     }
@@ -798,8 +973,10 @@ struct Launcher {
         }
         const Color ink = control.enabled ? kInk : Color{140, 170, 180};
         if (control.kind == Kind::Button) {
-            fill(r, focused ? hex(0x17886a) : kField);
-            color(focused ? kReady : kSoft);
+            const bool active = editingKeys && control.id >= KEY_SLOT_0 &&
+                static_cast<int>(control.id) - static_cast<int>(KEY_SLOT_0) == listeningKey;
+            fill(r, (focused || active) ? hex(0x17886a) : kField);
+            color((focused || active) ? kReady : kSoft);
             SDL_RenderRect(renderer, &r);
             text(r.x + (r.w - width(control.label)) / 2, r.y + (r.h - 8) / 2, control.label, ink);
             return;
@@ -874,6 +1051,14 @@ struct Launcher {
             note(kFirstRow + 3 * kRowGap + 6, "Shuffle plays Radio Station songs in a");
             note(kFirstRow + 3 * kRowGap + 18, "random order. MP3, WAV and FLAC files in");
             note(kFirstRow + 3 * kRowGap + 30, "the music folder play at the Radio Station.");
+            break;
+        case GAME:
+            if (editingKeys) {
+                note(288, listeningKey >= 0
+                    ? std::string("Press a key for ") + kKeySpecs[listeningKey].label + "..."
+                    : std::string("Select a button to rebind, then Save."),
+                    listeningKey >= 0 ? kWarn : kSoft);
+            }
             break;
         case HELP: {
             const char *const lines[] = {"While playing", "  F1          Fly the camera (when on)", "",
@@ -1081,16 +1266,34 @@ int main(int argc, char **argv)
                 switch (event.gbutton.button) {
                 case SDL_GAMEPAD_BUTTON_SOUTH: result = launcher.activate(focused); break;
                 case SDL_GAMEPAD_BUTTON_START:
-                    result = launcher.activate(*std::find_if(list.begin(), list.end(),
-                        [](const Control &control) { return control.id == PLAY; }));
+                    if (!launcher.editingKeys) {
+                        result = launcher.activate(*std::find_if(list.begin(), list.end(),
+                            [](const Control &control) { return control.id == PLAY; }));
+                    }
                     break;
-                case SDL_GAMEPAD_BUTTON_EAST: result = launcher.quit(); break;
+                case SDL_GAMEPAD_BUTTON_EAST:
+                    if (launcher.editingKeys) {
+                        launcher.editingKeys = false;
+                        launcher.listeningKey = -1;
+                        launcher.focus = 0;
+                    } else {
+                        result = launcher.quit();
+                    }
+                    break;
                 case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: launcher.select(launcher.section - 1); break;
                 case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: launcher.select(launcher.section + 1); break;
                 default: break;
                 }
                 break;
             case SDL_EVENT_KEY_DOWN:
+                if (launcher.editingKeys && launcher.listeningKey >= 0) {
+                    const std::string name = keyNameFromScancode(event.key.scancode);
+                    if (!name.empty()) {
+                        launcher.bindKey(launcher.listeningKey, name);
+                        launcher.listeningKey = -1;
+                    }
+                    break;
+                }
                 switch (event.key.key) {
                 case SDLK_UP: launcher.press(-1, 0); break;
                 case SDLK_DOWN: launcher.press(1, 0); break;
@@ -1103,7 +1306,15 @@ int main(int argc, char **argv)
                 case SDLK_PAGEDOWN: launcher.select(launcher.section + 1); break;
                 case SDLK_RETURN:
                 case SDLK_SPACE: result = launcher.activate(focused); break;
-                case SDLK_ESCAPE: result = launcher.quit(); break;
+                case SDLK_ESCAPE:
+                    if (launcher.editingKeys) {
+                        launcher.editingKeys = false;
+                        launcher.listeningKey = -1;
+                        launcher.focus = 0;
+                    } else {
+                        result = launcher.quit();
+                    }
+                    break;
                 default: break;
                 }
                 break;

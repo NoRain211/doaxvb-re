@@ -44,13 +44,15 @@ function Check-Launch($json, $choose, $expected) {
         Assert ($saved.fog -eq $fog.Checked) 'Fog did not persist'
         Assert ($saved.textureFolder -ceq $textureFolder.Text) 'Texture path did not persist'
         Assert ($saved.rtgiStrength -eq $strength.Value) 'Strength did not persist'
+        Assert ([int]$saved.keyboardPort -eq $keyboardPortValues[$keyboardPort.SelectedIndex]) 'Keyboard port did not persist'
     } finally { if ($form) { $form.Dispose() } }
 }
 
 try {
     [Threading.Thread]::CurrentThread.CurrentCulture = 'de-DE'
     $defaults = @{ RECOMP_D3D_VRR = '0'; RECOMP_D3D_FOG = '1'; RECOMP_TEXTURES = $null; RECOMP_TEXTURE_DUMP = '0'; RECOMP_TEXTURE_DUMP_DIR = (Join-Path $testRoot 'private\textures'); RECOMP_D3D_PIXEL_LIGHTING = '0'; RECOMP_D3D_SMOOTH_NORMALS = '0'; RECOMP_D3D_RTGI = '0'; RECOMP_D3D_RTGI_STRENGTH = '1'; RECOMP_D3D_RTGI_HITCOLOR = '1'; RECOMP_AUDIO_GAIN = '1'
-        RECOMP_D3D_SUN_SHADOW = '0'; RECOMP_TITLE_IDLE = 'default'; RECOMP_UNLOCK_SWIMSUITS = '0'; RECOMP_DEMO_CUT_HOLD = $null; RECOMP_FREE_CAMERA = $null; RECOMP_RENDERER = 'd3d11' }
+        RECOMP_D3D_SUN_SHADOW = '0'; RECOMP_TITLE_IDLE = 'default'; RECOMP_UNLOCK_SWIMSUITS = '0'; RECOMP_DEMO_CUT_HOLD = $null; RECOMP_FREE_CAMERA = $null; RECOMP_RENDERER = 'd3d11'
+        RECOMP_KEYBOARD_PORT = '0'; RECOMP_KEYBOARD_SETTINGS = (Join-Path $testRoot 'private\keyboard.json') }
     $chooseDefaults = {
         Assert ($fog.Checked -and !$rtgi.Checked -and !$vrr.Checked -and !$textures.Checked) 'Wrong new-option defaults'
         Assert (!$strength.Enabled -and !$hitColor.Enabled) 'RTGI controls must be disabled'
@@ -61,12 +63,13 @@ try {
     Check-Launch '{invalid json' $chooseDefaults $defaults
     $pack = Join-Path $testRoot ('pack ' + [char]0x00e9)
     $all = @{ height = 1080; msaa = 8; smaa = $true; volume = 75; shuffle = $true; vrr = $true; fog = $false; textures = $true; textureFolder = $pack; textureDump = $true; pixelLighting = $true; smoothNormals = $true; rtgi = $true; rtgiStrength = 1.25; rtgiHitColor = $false
-        sun_shadows = $true; demo_cut_hold = $true; title_idle = 'cpu-exhibition'; unlock_swimsuits = $true; free_camera = $true } | ConvertTo-Json
+        sun_shadows = $true; demo_cut_hold = $true; title_idle = 'cpu-exhibition'; unlock_swimsuits = $true; free_camera = $true; keyboardPort = 2 } | ConvertTo-Json
     Check-Launch $all {
         Assert ($rtgi.Checked -and $strength.Enabled -and $hitColor.Enabled) 'RTGI controls must be enabled'
+        Assert ($keyboardPort.SelectedIndex -eq 2) 'Keyboard port P3 did not load'
         'OK'
     } @{ RECOMP_D3D_SCALE = '2.25'; RECOMP_D3D_MSAA = '8'; RECOMP_D3D_SMAA = '1'; RECOMP_AUDIO_GAIN = '0.75'; RECOMP_MUSIC_SHUFFLE = '1'; RECOMP_D3D_VRR = '1'; RECOMP_D3D_FOG = '0'; RECOMP_TEXTURES = $pack; RECOMP_TEXTURE_DUMP = '1'; RECOMP_D3D_PIXEL_LIGHTING = '1'; RECOMP_D3D_SMOOTH_NORMALS = '1'; RECOMP_D3D_RTGI = '1'; RECOMP_D3D_RTGI_STRENGTH = '1.25'; RECOMP_D3D_RTGI_HITCOLOR = '0'
-        RECOMP_D3D_SUN_SHADOW = '1'; RECOMP_TITLE_IDLE = 'cpu-exhibition'; RECOMP_UNLOCK_SWIMSUITS = '1'; RECOMP_DEMO_CUT_HOLD = '12'; RECOMP_FREE_CAMERA = '1' }
+        RECOMP_D3D_SUN_SHADOW = '1'; RECOMP_TITLE_IDLE = 'cpu-exhibition'; RECOMP_UNLOCK_SWIMSUITS = '1'; RECOMP_DEMO_CUT_HOLD = '12'; RECOMP_FREE_CAMERA = '1'; RECOMP_KEYBOARD_PORT = '2'; RECOMP_KEYBOARD_SETTINGS = (Join-Path $testRoot 'private\keyboard.json') }
     Check-Launch $all {
         $rtgi.Checked = $false; $vrr.Checked = $false; $fog.Checked = $true; $textures.Checked = $false
         $textureDump.Checked = $false; $pixelLighting.Checked = $false; $smoothNormals.Checked = $false
@@ -82,8 +85,25 @@ try {
     Check-Launch $vulkan {
         $renderer.SelectedIndex = 0
         Assert ($sun.Enabled -and $rtgi.Enabled -and $strength.Enabled -and $hitColor.Enabled -and $textures.Enabled) 'Direct3D 11 must enable its options'
+        # Keyboard bindings JSON load/swap/save round-trip.
+        $kbPath = Join-Path $testRoot 'private\keyboard.json'
+        $kbDefault = Read-KeyboardBindings $kbPath
+        Assert ($kbDefault.Count -eq 14 -and $kbDefault[6] -ceq 'Z' -and $kbDefault[7] -ceq 'X') 'Wrong keyboard binding defaults'
+        Set-KeyboardBinding $kbDefault 6 'X'
+        Assert ($kbDefault[6] -ceq 'X' -and $kbDefault[7] -ceq 'Z') 'Rebinding A to X must swap B to Z'
+        Set-KeyboardBinding $kbDefault 6 'Space'
+        Write-KeyboardBindings $kbPath $kbDefault
+        $kbReloaded = Read-KeyboardBindings $kbPath
+        Assert ($kbReloaded[6] -ceq 'Space' -and $kbReloaded[7] -ceq 'Z') 'Keyboard bindings did not round-trip'
+        Set-Content -LiteralPath $kbPath -Value '{"a": "j", "b": "z", "y": ""}' -Encoding UTF8
+        $kbPartial = Read-KeyboardBindings $kbPath
+        Assert ($kbPartial[6] -ceq 'J' -and $kbPartial[7] -ceq 'Z' -and $kbPartial[9] -ceq '' -and $kbPartial[8] -ceq 'A') 'Partial keyboard.json did not load cleanly'
+        Assert ((Get-KeyNameFromKeyCode ([Windows.Forms.Keys]::Space)) -ceq 'Space') 'Space key mapping failed'
+        Assert ((Get-KeyNameFromKeyCode ([Windows.Forms.Keys]::F12)) -ceq 'F12') 'F12 key mapping failed'
+        Assert ($null -eq (Get-KeyNameFromKeyCode ([Windows.Forms.Keys]::F11))) 'F11 must not be bindable'
         'OK'
     } @{ RECOMP_RENDERER = 'd3d11'; RECOMP_D3D_SUN_SHADOW = '1'; RECOMP_TEXTURES = $pack; RECOMP_TEXTURE_DUMP = '1' }
+
     # Controller: each new press once, held directions repeat after 350 ms then every 120 ms.
     $steps = (0, 0, $null), (1, 10, 'up'), (1, 359, $null), (1, 360, 'up'), (1, 479, $null), (1, 480, 'up'),
         (0x30, 500, 'a'), (0x30, 530, 'b'), (0x30, 900, $null), (0, 930, $null), (0x80, 960, 'lb')
