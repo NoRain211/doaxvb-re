@@ -4,6 +4,12 @@
 #include <SDL3/SDL.h>
 
 #include <stdio.h>
+#include <string.h>
+
+extern void recomp_input_host_test_set_focused(bool value);
+extern void recomp_input_host_test_set_key(int key, bool down);
+extern void recomp_input_host_test_reset_keys(void);
+extern void recomp_input_host_test_set_pad_type(int type);
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); return 1; } } while (0)
@@ -112,6 +118,107 @@ int main(void)
     SDL_CloseJoystick(second);
     CHECK(SDL_DetachVirtualJoystick(second_id));
     CHECK(!recomp_input_host_sample(1u, &pad));
+
+    /* Keyboard binding API, keymap sampling, P1-P4 port assignment, and prompt mode. */
+    CHECK(recomp_input_host_keyboard_port() == 0u);
+    CHECK(strcmp(recomp_input_host_binding_name(RECOMP_INPUT_BIND_A), "a") == 0);
+    CHECK(recomp_input_host_binding_name(RECOMP_INPUT_BIND_COUNT) == NULL);
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_A, false) == 'Z');
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_B, false) == 'X');
+    CHECK(recomp_input_host_source(false, "space") == 0x20);
+    CHECK(recomp_input_host_source(false, "ENTER") == 0x0d);
+    CHECK(recomp_input_host_source(false, "f12") == 0x7b);
+    CHECK(recomp_input_host_source(false, "notakey") == -1);
+    CHECK(strcmp(recomp_input_host_source_name(false, 0x20), "Space") == 0);
+
+    /* Rebinding A to X swaps A and B so neither loses its key. */
+    recomp_input_host_bind(RECOMP_INPUT_BIND_A, false, 'X');
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_A, false) == 'X');
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_B, false) == 'Z');
+
+    /* Partial load: A takes Space, B takes Z, Y is unbound, defaults stay for others. */
+    int loaded_sources[RECOMP_INPUT_BIND_COUNT] = {0};
+    bool loaded_given[RECOMP_INPUT_BIND_COUNT] = {false};
+    loaded_sources[RECOMP_INPUT_BIND_A] = recomp_input_host_source(false, "Space");
+    loaded_given[RECOMP_INPUT_BIND_A] = true;
+    loaded_sources[RECOMP_INPUT_BIND_B] = 'Z';
+    loaded_given[RECOMP_INPUT_BIND_B] = true;
+    loaded_sources[RECOMP_INPUT_BIND_Y] = -1;
+    loaded_given[RECOMP_INPUT_BIND_Y] = true;
+    recomp_input_host_load_bindings(false, loaded_sources, loaded_given);
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_A, false) == 0x20);
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_B, false) == 'Z');
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_Y, false) == -1);
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_X, false) == 'A');
+
+    recomp_input_host_test_set_focused(true);
+    recomp_input_host_test_reset_keys();
+    recomp_input_host_test_set_key(0x20, true); /* Space -> A */
+    recomp_input_host_test_set_key('S', true);  /* Y is unbound, so S must not press Y */
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0xffu);
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_Y] == 0u);
+    RecompInputGamepad kb_buttons;
+    recomp_input_host_keyboard_buttons(&kb_buttons);
+    CHECK(kb_buttons.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0xffu);
+    CHECK(recomp_input_host_prompt_mode() == RECOMP_INPUT_PROMPT_KEYBOARD);
+
+    /* Restore default bindings and test P1-P4 keyboard port assignment. */
+    const bool none_given[RECOMP_INPUT_BIND_COUNT] = {false};
+    recomp_input_host_load_bindings(false, loaded_sources, none_given);
+    CHECK(recomp_input_host_bound(RECOMP_INPUT_BIND_A, false) == 'Z');
+    recomp_input_host_test_reset_keys();
+
+    recomp_input_host_set_keyboard_port(1u);
+    CHECK(recomp_input_host_keyboard_port() == 1u);
+    recomp_input_host_set_keyboard_port(99u);
+    CHECK(recomp_input_host_keyboard_port() == 1u);
+    recomp_input_host_test_set_key('Z', true);
+    CHECK(recomp_input_host_sample(0u, &pad) == recomp_input_host_pad_connected(0u));
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0u);
+    CHECK(recomp_input_host_sample(1u, &pad) && pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0xffu);
+    CHECK(recomp_input_host_sample(2u, &pad) == recomp_input_host_pad_connected(2u));
+    CHECK(recomp_input_host_prompt_mode() == RECOMP_INPUT_PROMPT_KEYBOARD);
+
+    recomp_input_host_set_keyboard_port(3u);
+    CHECK(recomp_input_host_keyboard_port() == 3u);
+    CHECK(recomp_input_host_sample(3u, &pad) && pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0xffu);
+    CHECK(recomp_input_host_sample(1u, &pad) == recomp_input_host_pad_connected(1u));
+    recomp_input_host_test_reset_keys();
+    recomp_input_host_set_keyboard_port(0u);
+
+    /* Dynamic prompt mode switches between Xbox, PlayStation, and Keyboard. */
+    SDL_JoystickID third_id;
+    SDL_Joystick *third = attach(0u, &third_id);
+    CHECK(third != NULL);
+    recomp_input_host_test_set_pad_type(1); /* Xbox */
+    SDL_SetJoystickVirtualButton(third, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(recomp_input_host_prompt_mode() == RECOMP_INPUT_PROMPT_XBOX);
+    CHECK(!recomp_input_host_playstation_pad());
+
+    recomp_input_host_test_set_pad_type(2); /* PS4 */
+    CHECK(recomp_input_host_prompt_mode() == RECOMP_INPUT_PROMPT_PLAYSTATION);
+    CHECK(recomp_input_host_playstation_pad());
+
+    /* Pressing a keyboard key switches prompt mode to Keyboard even with pad connected. */
+    SDL_SetJoystickVirtualButton(third, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    recomp_input_host_test_set_key('Z', true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(recomp_input_host_prompt_mode() == RECOMP_INPUT_PROMPT_KEYBOARD);
+
+    /* Pressing a pad button switches prompt mode back to PlayStation. */
+    recomp_input_host_test_reset_keys();
+    SDL_SetJoystickVirtualButton(third, SDL_GAMEPAD_BUTTON_EAST, true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(recomp_input_host_prompt_mode() == RECOMP_INPUT_PROMPT_PLAYSTATION);
+
+    SDL_CloseJoystick(third);
+    CHECK(SDL_DetachVirtualJoystick(third_id));
+    recomp_input_host_test_set_pad_type(0);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(recomp_input_host_prompt_mode() == RECOMP_INPUT_PROMPT_KEYBOARD);
+
     puts("input host SDL mapping: ok");
     return 0;
 }

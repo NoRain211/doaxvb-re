@@ -14,6 +14,7 @@
 #include "scene_freeze_adapter.h"
 #include "input_host_win32.h"
 #include "input_pulse_source.h"
+#include "keyboard_settings.h"
 #include "netplay_launch.h"
 #include "netplay_session.h"
 #include "synctest.h"
@@ -62,6 +63,7 @@ const char kUsage[] = "usage: recomp_runner --xbe <path>"
                       " [--input-buttons-at <poll>:<hexmask>]"
                       " [--input-analog-at <poll>:<index>:<value>]"
 #ifdef RECOMP_FULL_PROGRAM
+                      " [--keyboard-port <0-3>]"
                       " [--netplay-host <port> [--netplay-delay <frames>] | --netplay-join <host>:<port> | --replay <file>]"
 #endif
                       "\n";
@@ -530,6 +532,9 @@ int main(int argc, char **argv)
 #endif
     bool inputStartPulseEnabled = false;
     bool vsyncPresent = false;
+#ifdef RECOMP_FULL_PROGRAM
+    int keyboardPortArg = -1;
+#endif
     std::vector<std::uint64_t> inputStartPulsePolls;
     std::vector<std::uint64_t> inputAPulsePolls;
 std::vector<std::pair<std::uint64_t, std::uint16_t>> inputButtonsPulses;
@@ -547,7 +552,7 @@ std::vector<AnalogPulse> inputAnalogPulses;
             arg == "--input-a-pulse-at" || arg == "--input-buttons-at" ||
             arg == "--input-analog-at" || arg == "--input-host-after-poll" ||
             arg == "--input-wait-after-poll" || arg == "--input-resume-file" ||
-            arg == "--input-paused-analog-file";
+            arg == "--input-paused-analog-file" || arg == "--keyboard-port";
 
         if (wantsValue && i + 1 >= argc) {
             std::cerr << "recomp runner: " << arg << " needs a value\n";
@@ -557,6 +562,17 @@ std::vector<AnalogPulse> inputAnalogPulses;
             xbePath = argv[++i];
         } else if (arg == "--vsync") {
             vsyncPresent = true;
+#ifdef RECOMP_FULL_PROGRAM
+        } else if (arg == "--keyboard-port") {
+            const std::string value = argv[++i];
+            if (value.size() != 1u || value[0] < '0' ||
+                value[0] >= '0' + static_cast<char>(RECOMP_INPUT_PORT_COUNT)) {
+                std::cerr << "recomp runner: invalid keyboard port '" << value
+                          << "' (expected 0..3)\n";
+                return 64;
+            }
+            keyboardPortArg = value[0] - '0';
+#endif
         } else if (arg == "--expect-stop") {
             expectStop = argv[++i];
         } else if (arg == "--stop-at") {
@@ -894,6 +910,11 @@ std::vector<AnalogPulse> inputAnalogPulses;
     });
     recomp_fiber_adapter_reset();
     recomp_input_adapter_reset();
+    recomp_keyboard_settings_load();
+    recomp_keyboard_settings_apply_port_env();
+    if (keyboardPortArg >= 0) {
+        recomp_input_host_set_keyboard_port(static_cast<std::uint32_t>(keyboardPortArg));
+    }
     recomp_input_adapter_set_feedback_sink(recomp_input_host_set_vibration);
     std::atexit(recomp_input_host_stop_vibration);
     /* The options defaults table turns Vibration off; default it on. */

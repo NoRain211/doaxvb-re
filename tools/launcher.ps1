@@ -88,9 +88,12 @@ $idleValues = 'default', 'no-cutscene', 'cpu-exhibition'
 $frameRateValues = '60', '120', 'auto', 'unlocked'
 $frameRateNames = [string[]]('60 FPS (original)', '120 FPS', 'Match display refresh', 'Unlocked')
 $idleNames = [string[]]('Default', 'No cutscene', 'CPU Exhibition')
+$keyboardPortValues = 0, 1, 2, 3
+$keyboardPortNames = [string[]]('P1', 'P2', 'P3', 'P4')
 $settings = [pscustomobject]@{
     height = [Windows.Forms.Screen]::PrimaryScreen.Bounds.Height; msaa = 1; smaa = $false; volume = 100; shuffle = $false
     sun_shadows = $false; demo_cut_hold = $false; title_idle = 'default'; unlock_swimsuits = $false; free_camera = $false; frameRate = '60'
+    keyboardPort = 0
     vrr = $false; fog = $true; textures = $false; textureFolder = (Join-Path $root 'private\textures\replace'); textureDump = $false
     pixelLighting = $false; smoothNormals = $false; rtgi = $false; rtgiStrength = 1; rtgiHitColor = $true; renderer = 'd3d11'
     # Classic window and game filtering: older settings files keep the original picture.
@@ -418,12 +421,242 @@ $music.Add_Click({
 $pages[4].Controls.Add($music)
 New-Note $pages[4] 'Songs in this folder play at the Radio Station.' 114 40 | Out-Null
 
+# Keyboard bindings (private\keyboard.json); matches recomp-runtime/input_host_win32.c.
+$keyboardSpecs = @(
+    [pscustomobject]@{ Key = 'up'; Label = 'D-Pad Up'; Default = 'Up' }
+    [pscustomobject]@{ Key = 'down'; Label = 'D-Pad Down'; Default = 'Down' }
+    [pscustomobject]@{ Key = 'left'; Label = 'D-Pad Left'; Default = 'Left' }
+    [pscustomobject]@{ Key = 'right'; Label = 'D-Pad Right'; Default = 'Right' }
+    [pscustomobject]@{ Key = 'start'; Label = 'Start'; Default = 'Enter' }
+    [pscustomobject]@{ Key = 'back'; Label = 'Back'; Default = 'Backspace' }
+    [pscustomobject]@{ Key = 'a'; Label = 'A (Strong Attack)'; Default = 'Z' }
+    [pscustomobject]@{ Key = 'b'; Label = 'B (Strong Receive)'; Default = 'X' }
+    [pscustomobject]@{ Key = 'x'; Label = 'X (Soft Attack)'; Default = 'A' }
+    [pscustomobject]@{ Key = 'y'; Label = 'Y (Soft Receive)'; Default = 'S' }
+    [pscustomobject]@{ Key = 'white'; Label = 'White'; Default = 'Q' }
+    [pscustomobject]@{ Key = 'black'; Label = 'Black'; Default = 'W' }
+    [pscustomobject]@{ Key = 'ltrig'; Label = 'Left Trigger'; Default = 'E' }
+    [pscustomobject]@{ Key = 'rtrig'; Label = 'Right Trigger'; Default = 'R' }
+)
+function Get-CanonicalKeyName($name) {
+    if ([string]::IsNullOrEmpty($name)) { return $null }
+    if ($name.Length -eq 1) {
+        $c = [char]::ToUpperInvariant($name[0])
+        if (($c -ge 'A' -and $c -le 'Z') -or ($c -ge '0' -and $c -le '9')) { return [string]$c }
+        return $null
+    }
+    foreach ($each in 'Backspace', 'Tab', 'Enter', 'Shift', 'Ctrl', 'Esc', 'Space', 'Left', 'Up', 'Right', 'Down',
+        'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F12') {
+        if ($each.Equals($name, [StringComparison]::OrdinalIgnoreCase)) { return $each }
+    }
+    return $null
+}
+function Get-KeyNameFromKeyCode([Windows.Forms.Keys]$code) {
+    $k = $code -band [Windows.Forms.Keys]::KeyCode
+    if ($k -ge [Windows.Forms.Keys]::A -and $k -le [Windows.Forms.Keys]::Z) {
+        return [string][char]([int][char]'A' + ([int]$k - [int][Windows.Forms.Keys]::A))
+    }
+    if ($k -ge [Windows.Forms.Keys]::D0 -and $k -le [Windows.Forms.Keys]::D9) {
+        return [string][char]([int][char]'0' + ([int]$k - [int][Windows.Forms.Keys]::D0))
+    }
+    switch ($k) {
+        ([Windows.Forms.Keys]::Back) { return 'Backspace' }
+        ([Windows.Forms.Keys]::Tab) { return 'Tab' }
+        ([Windows.Forms.Keys]::Return) { return 'Enter' }
+        ([Windows.Forms.Keys]::ShiftKey) { return 'Shift' }
+        ([Windows.Forms.Keys]::LShiftKey) { return 'Shift' }
+        ([Windows.Forms.Keys]::RShiftKey) { return 'Shift' }
+        ([Windows.Forms.Keys]::ControlKey) { return 'Ctrl' }
+        ([Windows.Forms.Keys]::LControlKey) { return 'Ctrl' }
+        ([Windows.Forms.Keys]::RControlKey) { return 'Ctrl' }
+        ([Windows.Forms.Keys]::Escape) { return 'Esc' }
+        ([Windows.Forms.Keys]::Space) { return 'Space' }
+        ([Windows.Forms.Keys]::Left) { return 'Left' }
+        ([Windows.Forms.Keys]::Up) { return 'Up' }
+        ([Windows.Forms.Keys]::Right) { return 'Right' }
+        ([Windows.Forms.Keys]::Down) { return 'Down' }
+        ([Windows.Forms.Keys]::F1) { return 'F1' }
+        ([Windows.Forms.Keys]::F2) { return 'F2' }
+        ([Windows.Forms.Keys]::F3) { return 'F3' }
+        ([Windows.Forms.Keys]::F4) { return 'F4' }
+        ([Windows.Forms.Keys]::F5) { return 'F5' }
+        ([Windows.Forms.Keys]::F6) { return 'F6' }
+        ([Windows.Forms.Keys]::F7) { return 'F7' }
+        ([Windows.Forms.Keys]::F8) { return 'F8' }
+        ([Windows.Forms.Keys]::F9) { return 'F9' }
+        ([Windows.Forms.Keys]::F12) { return 'F12' }
+        default { return $null }
+    }
+}
+function Read-KeyboardBindings($path) {
+    $bound = [string[]]($keyboardSpecs | ForEach-Object { $_.Default })
+    $given = New-Object bool[] $keyboardSpecs.Count
+    if (-not (Test-Path -LiteralPath $path)) { return ,$bound }
+    try {
+        $parsed = Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+        for ($i = 0; $i -lt $keyboardSpecs.Count; $i++) {
+            $prop = $parsed.PSObject.Properties[$keyboardSpecs[$i].Key]
+            if ($null -ne $prop -and $prop.Value -is [string]) {
+                $val = [string]$prop.Value
+                $canon = Get-CanonicalKeyName $val
+                if ($null -ne $canon -or $val.Length -eq 0) {
+                    $bound[$i] = if ($null -ne $canon) { $canon } else { '' }
+                    $given[$i] = $true
+                }
+            }
+        }
+        for ($i = 0; $i -lt $keyboardSpecs.Count; $i++) {
+            for ($j = 0; $j -lt $keyboardSpecs.Count; $j++) {
+                if (-not $given[$i] -and $given[$j] -and $bound[$i].Length -gt 0 -and
+                    $bound[$i].Equals($bound[$j], [StringComparison]::OrdinalIgnoreCase)) {
+                    $bound[$i] = ''
+                }
+            }
+        }
+    } catch {}
+    return ,$bound
+}
+function Set-KeyboardBinding([string[]]$bound, [int]$index, [string]$keyName) {
+    for ($i = 0; $i -lt $bound.Count; $i++) {
+        if ($i -ne $index -and $bound[$i].Equals($keyName, [StringComparison]::OrdinalIgnoreCase)) {
+            $bound[$i] = $bound[$index]
+        }
+    }
+    $bound[$index] = $keyName
+}
+function Write-KeyboardBindings($path, [string[]]$bound) {
+    $dir = Split-Path -Parent $path
+    if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('{')
+    for ($i = 0; $i -lt $keyboardSpecs.Count; $i++) {
+        $comma = if ($i + 1 -lt $keyboardSpecs.Count) { ',' } else { '' }
+        $val = if ($null -ne $bound[$i]) { $bound[$i] } else { '' }
+        $lines.Add(('  "{0}": "{1}"{2}' -f $keyboardSpecs[$i].Key, $val, $comma))
+    }
+    $lines.Add('}')
+    $text = ($lines -join "`n") + "`n"
+    [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
+}
+if (-not ('DOAXBV.KeyForm' -as [type])) {
+    $formRefs = @([Windows.Forms.Form], [ComponentModel.Component], [Windows.Forms.Keys], [Windows.Forms.Message]) |
+        ForEach-Object { $_.Assembly.Location } | Select-Object -Unique
+    Add-Type -ReferencedAssemblies $formRefs -TypeDefinition @'
+using System;
+using System.Windows.Forms;
+namespace DOAXBV {
+public class KeyForm : Form {
+    public Func<Keys, bool> OnCommandKey;
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+        if (OnCommandKey != null && OnCommandKey(keyData)) return true;
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+}
+}
+'@
+}
+function Show-KeyBindingsDialog($owner, $path) {
+    $bound = Read-KeyboardBindings $path
+    $kbState = @{ listening = -1 }
+    $dialog = New-Object DOAXBV.KeyForm -Property @{
+        Text = 'Keyboard Bindings'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false
+        StartPosition = 'CenterParent'; ClientSize = (New-Object Drawing.Size 520, 326)
+        BackColor = (C '#073e52'); ForeColor = $ink; Font = (New-Object Drawing.Font('Segoe UI', 9.5))
+    }
+    if ($owner.Icon) { $dialog.Icon = $owner.Icon }
+    $hint = New-Object Windows.Forms.Label -Property @{
+        Left = 18; Top = 14; Width = 484; Height = 20; ForeColor = $soft; BackColor = [Drawing.Color]::Transparent
+        Text = 'Click a key to rebind it. Click it again to cancel.'
+    }
+    $dialog.Controls.Add($hint)
+    $keyButtons = New-Object Windows.Forms.Button[] $keyboardSpecs.Count
+    $refresh = {
+        for ($i = 0; $i -lt $keyboardSpecs.Count; $i++) {
+            $active = $i -eq $kbState.listening
+            $keyButtons[$i].Text = if ($active) { 'Press a key...' } elseif ($bound[$i].Length -gt 0) { $bound[$i] } else { '-' }
+            $keyButtons[$i].BackColor = if ($active) { C '#17886a' } else { $field }
+        }
+    }
+    for ($i = 0; $i -lt $keyboardSpecs.Count; $i++) {
+        $col = [int]($i / 7); $row = $i % 7
+        $x = 18 + $col * 250; $y = 44 + $row * 32
+        $lbl = New-Object Windows.Forms.Label -Property @{
+            Text = $keyboardSpecs[$i].Label; Left = $x; Top = $y + 5; Width = 132; Height = 20
+            ForeColor = $soft; BackColor = [Drawing.Color]::Transparent
+        }
+        $btn = New-Object Windows.Forms.Button -Property @{
+            Left = $x + 134; Top = $y; Width = 104; Height = 26; FlatStyle = 'Flat'
+            BackColor = $field; ForeColor = $ink; Tag = $i
+        }
+        $btn.FlatAppearance.BorderColor = $soft
+        $btn.Add_Click({
+            param($s)
+            $idx = [int]$s.Tag
+            $kbState.listening = if ($kbState.listening -eq $idx) { -1 } else { $idx }
+            $hint.Text = if ($kbState.listening -ge 0) {
+                "Press the new key for $($keyboardSpecs[$kbState.listening].Label)..."
+            } else { 'Click a key to rebind it. Click it again to cancel.' }
+            & $refresh
+        })
+        $dialog.Controls.AddRange(@($lbl, $btn))
+        $keyButtons[$i] = $btn
+    }
+    $defaultsBtn = New-Button 'Defaults' 96
+    $defaultsBtn.Left = 18; $defaultsBtn.Top = 282
+    $defaultsBtn.Add_Click({
+        $kbState.listening = -1
+        for ($i = 0; $i -lt $keyboardSpecs.Count; $i++) { $bound[$i] = $keyboardSpecs[$i].Default }
+        $hint.Text = 'Defaults restored. Click Save to keep them.'
+        & $refresh
+    })
+    $saveBtn = New-Button 'Save' 96
+    $saveBtn.Left = 302; $saveBtn.Top = 282
+    $saveBtn.Add_Click({
+        try {
+            Write-KeyboardBindings $path $bound
+            $dialog.DialogResult = 'OK'
+        } catch {
+            [Windows.Forms.MessageBox]::Show($_.Exception.Message, 'DOAXBV launcher') | Out-Null
+        }
+    })
+    $cancelBtn = New-Button 'Cancel' 96
+    $cancelBtn.Left = 406; $cancelBtn.Top = 282
+    $cancelBtn.Add_Click({ $dialog.DialogResult = 'Cancel' })
+    $dialog.Controls.AddRange(@($defaultsBtn, $saveBtn, $cancelBtn))
+    $dialog.OnCommandKey = [Func[Windows.Forms.Keys, bool]]{
+        param($keyData)
+        if ($kbState.listening -ge 0) {
+            $name = Get-KeyNameFromKeyCode $keyData
+            if ($null -ne $name) {
+                Set-KeyboardBinding $bound $kbState.listening $name
+                $kbState.listening = -1
+                $hint.Text = 'Click a key to rebind it. Click it again to cancel.'
+                & $refresh
+                return $true
+            }
+        } elseif (($keyData -band [Windows.Forms.Keys]::KeyCode) -eq [Windows.Forms.Keys]::Escape) {
+            $dialog.DialogResult = 'Cancel'
+            return $true
+        }
+        return $false
+    }
+    & $refresh
+    try { $dialog.ShowDialog($owner) | Out-Null } finally { $dialog.Dispose() }
+}
+
 $unlock = New-Toggle $pages[5] 'Unlock swimsuits' 0 $settings.unlock_swimsuits
-$demoCut = New-Toggle $pages[5] 'Shorter demo cuts' 28 $settings.demo_cut_hold
-$freeCamera = New-Toggle $pages[5] 'Free camera (F1)' 56 $settings.free_camera
-$idle = Add-Row $pages[5] 'Title screen idle' 92 (New-Choice $idleNames ([Array]::IndexOf($idleValues, [string]$settings.title_idle)))
-$frameRate = Add-Row $pages[5] 'Frame rate' 124 (New-Choice $frameRateNames ([Array]::IndexOf($frameRateValues, [string]$settings.frameRate)))
-New-Note $pages[5] "Gameplay stays at 60 Hz. Unlocked tears;`n120 on a faster screen needs VRR (Graphics)." 156 34 | Out-Null
+$demoCut = New-Toggle $pages[5] 'Shorter demo cuts' 24 $settings.demo_cut_hold
+$freeCamera = New-Toggle $pages[5] 'Free camera (F1)' 48 $settings.free_camera
+$idle = Add-Row $pages[5] 'Title screen idle' 76 (New-Choice $idleNames ([Array]::IndexOf($idleValues, [string]$settings.title_idle)))
+$frameRate = Add-Row $pages[5] 'Frame rate' 106 (New-Choice $frameRateNames ([Array]::IndexOf($frameRateValues, [string]$settings.frameRate)))
+New-Note $pages[5] 'Gameplay stays at 60 Hz. Unlocked tears; 120 needs VRR.' 134 20 | Out-Null
+$keyboardPort = Add-Row $pages[5] 'Keyboard player' 160 (New-Choice $keyboardPortNames ([Array]::IndexOf($keyboardPortValues, [int]$settings.keyboardPort)))
+$keyBindings = New-Button 'Key bindings...' 150
+$keyBindings.Top = 194
+$keyBindings.Add_Click({ Show-KeyBindingsDialog $form (Join-Path $root 'private\keyboard.json') })
+$pages[5].Controls.Add($keyBindings)
+$keyBindingsNote = New-Note $pages[5] 'View or rebind keyboard keys' 200 22
+$keyBindingsNote.Left = 158; $keyBindingsNote.Width = 288
 
 $textures = New-Toggle $pages[6] 'Use texture pack' 0 $settings.textures
 $textureFolder = New-Object Windows.Forms.TextBox -Property @{ Left = 0; Top = 32; Width = 350; ReadOnly = $true; BorderStyle = 'FixedSingle'; BackColor = $field; ForeColor = $ink; Text = [string]$settings.textureFolder }
@@ -604,6 +837,7 @@ $percent = $volumes[$volume.SelectedIndex]
 [pscustomobject]@{
     height = $height; msaa = $count; smaa = $smaa.Checked; volume = $percent; shuffle = $shuffle.Checked
     sun_shadows = $sun.Checked; demo_cut_hold = $demoCut.Checked; title_idle = $idleValues[$idle.SelectedIndex]; unlock_swimsuits = $unlock.Checked; free_camera = $freeCamera.Checked; frameRate = $frameRateValues[$frameRate.SelectedIndex]
+    keyboardPort = $keyboardPortValues[$keyboardPort.SelectedIndex]
     vrr = $vrr.Checked; fog = $fog.Checked; textures = $textures.Checked; textureFolder = $textureFolder.Text; textureDump = $textureDump.Checked
     pixelLighting = $pixelLighting.Checked; smoothNormals = $smoothNormals.Checked; rtgi = $rtgi.Checked; rtgiStrength = $strength.Value; rtgiHitColor = $hitColor.Checked
     renderer = $renderers[$renderer.SelectedIndex]
@@ -646,4 +880,6 @@ $env:RECOMP_D3D_RTGI_STRENGTH = $strength.Value.ToString([Globalization.CultureI
 $env:RECOMP_D3D_RTGI_HITCOLOR = if ($hitColor.Checked) { '1' } else { '0' }
 # tools/run_game.py starts the build's Vulkan runner for 'vulkan'.
 $env:RECOMP_RENDERER = $renderers[$renderer.SelectedIndex]
+$env:RECOMP_KEYBOARD_PORT = "$($keyboardPortValues[$keyboardPort.SelectedIndex])"
+$env:RECOMP_KEYBOARD_SETTINGS = Join-Path $root 'private\keyboard.json'
 Start-Process -FilePath (Join-Path $root 'RunGame.cmd') -WorkingDirectory $root

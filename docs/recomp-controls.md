@@ -2,7 +2,11 @@
 
 The Windows host reads up to four gamepads through SDL3 into the game's four
 controller ports. A newly connected gamepad takes the lowest free port and
-keeps it until it disconnects. The keyboard drives the first port. Xbox Series
+keeps it until it disconnects. The keyboard drives the selected player port
+(`P1`–`P4`, defaulting to `P1`; configurable in the launcher's Game page, via
+`RECOMP_KEYBOARD_PORT=0..3`, or with `--keyboard-port 0..3`). Keyboard bindings
+are stored in `private/keyboard.json` (`RECOMP_KEYBOARD_SETTINGS`) and can be
+viewed or rebound from the launcher's Key bindings dialog. Xbox Series
 controller menu navigation and scored Exhibition play have been observed.
 Physical two-controller play remains unproven.
 
